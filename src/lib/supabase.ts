@@ -116,8 +116,16 @@ CREATE TABLE IF NOT EXISTS public.financial_transactions (
     description text,
     proof_document_no text,
     recorded_by text NOT NULL,
+    student_id text,
+    student_name text,
+    class_group text,
+    is_pembangunan boolean DEFAULT false,
     created_at timestamptz DEFAULT now()
 );
+ALTER TABLE public.financial_transactions ADD COLUMN IF NOT EXISTS student_id text;
+ALTER TABLE public.financial_transactions ADD COLUMN IF NOT EXISTS student_name text;
+ALTER TABLE public.financial_transactions ADD COLUMN IF NOT EXISTS class_group text;
+ALTER TABLE public.financial_transactions ADD COLUMN IF NOT EXISTS is_pembangunan boolean DEFAULT false;
 
 -- 6. TABEL TRANSFER ANTAR KAS
 CREATE TABLE IF NOT EXISTS public.cash_transfers (
@@ -486,7 +494,24 @@ export function mapDbToAccount(row: any): CashAccount {
   };
 }
 
-export function mapTransactionToDb(t: FinancialTransaction) {
+export interface TransactionMetadata {
+  studentId?: string;
+  studentName?: string;
+  classGroup?: string;
+  isPembangunan?: boolean;
+}
+
+export function isMissingTrxMetaColumnError(error: any): boolean {
+  const msg = String(error?.message || error || '').toLowerCase();
+  return (
+    msg.includes('student_id') ||
+    msg.includes('student_name') ||
+    msg.includes('class_group') ||
+    msg.includes('is_pembangunan')
+  );
+}
+
+export function mapTransactionToDbBase(t: FinancialTransaction) {
   const accountId = resolveTransactionAccountId(t.accountId, t.category);
   return {
     id: t.id,
@@ -505,8 +530,34 @@ export function mapTransactionToDb(t: FinancialTransaction) {
   };
 }
 
-export function mapDbToTransaction(row: any): FinancialTransaction {
+export function mapTransactionToDb(t: FinancialTransaction) {
+  return {
+    ...mapTransactionToDbBase(t),
+    student_id: t.studentId || null,
+    student_name: t.studentName || null,
+    class_group: t.classGroup || null,
+    is_pembangunan: t.isPembangunan ?? null,
+  };
+}
+
+export function mapDbToTransaction(
+  row: any,
+  fallbackMeta?: TransactionMetadata
+): FinancialTransaction {
   const accountId = resolveTransactionAccountId(row.account_id, row.category);
+  const studentId =
+    row.student_id ?? row.studentId ?? fallbackMeta?.studentId ?? undefined;
+  const studentName =
+    row.student_name ?? row.studentName ?? fallbackMeta?.studentName ?? undefined;
+  const classGroup =
+    row.class_group ?? row.classGroup ?? fallbackMeta?.classGroup ?? undefined;
+  const rawIsPembangunan =
+    row.is_pembangunan !== undefined && row.is_pembangunan !== null
+      ? Boolean(row.is_pembangunan)
+      : row.isPembangunan !== undefined && row.isPembangunan !== null
+      ? Boolean(row.isPembangunan)
+      : fallbackMeta?.isPembangunan;
+
   return {
     id: row.id,
     refNo: row.ref_no,
@@ -521,6 +572,10 @@ export function mapDbToTransaction(row: any): FinancialTransaction {
     proofDocumentNo: row.proof_document_no || undefined,
     recordedBy: row.recorded_by,
     createdAt: row.created_at,
+    studentId: studentId || undefined,
+    studentName: studentName || undefined,
+    classGroup: classGroup || undefined,
+    isPembangunan: rawIsPembangunan,
   };
 }
 

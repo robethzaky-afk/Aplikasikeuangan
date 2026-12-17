@@ -26,7 +26,10 @@ import {
   mapAccountToDb,
   mapDbToAccount,
   mapTransactionToDb,
+  mapTransactionToDbBase,
   mapDbToTransaction,
+  isMissingTrxMetaColumnError,
+  TransactionMetadata,
   mapProfileToDb,
   mapDbToProfile,
   resolvePaymentAccountId,
@@ -168,6 +171,75 @@ const STORAGE_KEYS = {
   PENDING_UPLOAD_TRX: 'mi_keuangan_pending_upload_trx_v1',
   PENDING_UPLOAD_SYAHRIAH: 'mi_keuangan_pending_upload_syahriah_v1',
   TARGET_INFAQ: 'mi_keuangan_target_infaq_v1',
+  PENDING_TARGET_INFAQ: 'mi_keuangan_pending_target_infaq_v1',
+  TRX_META: 'mi_keuangan_trx_meta_v1',
+};
+
+const getStoredTrxMetaMap = (): Record<string, TransactionMetadata> => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TRX_META);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+const saveStoredTrxMeta = (trx: FinancialTransaction) => {
+  if (!trx?.id) return;
+  if (
+    !trx.studentId &&
+    !trx.studentName &&
+    !trx.classGroup &&
+    trx.isPembangunan === undefined
+  ) {
+    return;
+  }
+  try {
+    const map = getStoredTrxMetaMap();
+    map[trx.id] = {
+      studentId: trx.studentId,
+      studentName: trx.studentName,
+      classGroup: trx.classGroup,
+      isPembangunan: trx.isPembangunan,
+    };
+    localStorage.setItem(STORAGE_KEYS.TRX_META, JSON.stringify(map));
+  } catch {}
+};
+
+const removeStoredTrxMeta = (id: string) => {
+  if (!id) return;
+  try {
+    const map = getStoredTrxMetaMap();
+    if (map[id]) {
+      delete map[id];
+      localStorage.setItem(STORAGE_KEYS.TRX_META, JSON.stringify(map));
+    }
+  } catch {}
+};
+
+const syncTrxBatchToCloud = async (
+  trxs: FinancialTransaction[],
+  mode: 'insert' | 'upsert'
+) => {
+  if (trxs.length === 0) return;
+  const payload = trxs.map(mapTransactionToDb);
+  const { error } =
+    mode === 'insert'
+      ? await supabase.from('financial_transactions').insert(payload)
+      : await supabase.from('financial_transactions').upsert(payload);
+
+  if (error) {
+    if (isMissingTrxMetaColumnError(error)) {
+      const basePayload = trxs.map(mapTransactionToDbBase);
+      const { error: retryErr } =
+        mode === 'insert'
+          ? await supabase.from('financial_transactions').insert(basePayload)
+          : await supabase.from('financial_transactions').upsert(basePayload);
+      if (retryErr) throw retryErr;
+    } else {
+      throw error;
+    }
+  }
 };
 
 // Helper untuk melacak ID yang telah dihapus atau menunggu upload offline
@@ -362,10 +434,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
         try {
           const parsed: FinancialTransaction[] = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((t) => ({
-              ...t,
-              accountId: resolveTransactionAccountId(t.accountId, t.category),
-            }));
+            const metaMap = getStoredTrxMetaMap();
+            return parsed.map((t) => {
+              const meta = metaMap[t.id];
+              return {
+                ...t,
+                accountId: resolveTransactionAccountId(t.accountId, t.category),
+                studentId: t.studentId || meta?.studentId,
+                studentName: t.studentName || meta?.studentName,
+                classGroup: t.classGroup || meta?.classGroup,
+                isPembangunan:
+                  t.isPembangunan !== undefined
+                    ? t.isPembangunan
+                    : meta?.isPembangunan,
+              };
+            });
           }
         } catch {
           // fallback
@@ -614,12 +697,27 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
         if (cloudProfile) {
           let fallbackTarget = schoolProfileRef.current?.targetInfaqPembangunan || 500000;
+          let hasPendingTarget = false;
           try {
             const storedT = localStorage.getItem(STORAGE_KEYS.TARGET_INFAQ);
             if (storedT && Number(storedT) > 0) fallbackTarget = Number(storedT);
+            hasPendingTarget = localStorage.getItem(STORAGE_KEYS.PENDING_TARGET_INFAQ) === 'true';
           } catch {}
 
           const mapped = mapDbToProfile(cloudProfile, fallbackTarget);
+          if (hasPendingTarget && fallbackTarget > 0) {
+            mapped.targetInfaqPembangunan = fallbackTarget;
+            // Coba dorong ulang nilai target infak lokal ke cloud
+            const retryPayload = mapProfileToDb(mapped);
+            const { error: pushErr } = await supabase
+              .from('school_profile')
+              .upsert(retryPayload);
+            if (!pushErr) {
+              try {
+                localStorage.removeItem(STORAGE_KEYS.PENDING_TARGET_INFAQ);
+              } catch {}
+            }
+          }
           schoolProfileRef.current = mapped;
           setSchoolProfile(mapped);
           try {
@@ -631,6 +729,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
           if (upErr && upErr.message?.toLowerCase().includes('target_infaq_pembangunan')) {
             const { target_infaq_pembangunan, ...restPayload } = payload as any;
             await supabase.from('school_profile').upsert(restPayload);
+          } else if (!upErr) {
+            try {
+              localStorage.removeItem(STORAGE_KEYS.PENDING_TARGET_INFAQ);
+            } catch {}
           }
         }
       } catch (profErr) {
@@ -745,9 +847,32 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
       let effectiveTransactions = transactionsRef.current;
       if (!trxErr && cloudTransactions) {
+        const storedMetaMap = getStoredTrxMetaMap();
+        const localMetaById = new Map<string, TransactionMetadata>();
+        Object.entries(storedMetaMap).forEach(([id, meta]) => {
+          localMetaById.set(id, meta);
+        });
+        transactionsRef.current.forEach((t) => {
+          if (
+            t.studentId ||
+            t.studentName ||
+            t.classGroup ||
+            t.isPembangunan !== undefined
+          ) {
+            localMetaById.set(t.id, {
+              studentId: t.studentId,
+              studentName: t.studentName,
+              classGroup: t.classGroup,
+              isPembangunan: t.isPembangunan,
+            });
+          }
+        });
+
         const mappedCloud = cloudTransactions
-          .map(mapDbToTransaction)
+          .map((row) => mapDbToTransaction(row, localMetaById.get(row.id)))
           .filter((t) => !deletedTrxIds.has(t.id));
+
+        mappedCloud.forEach(saveStoredTrxMeta);
 
         // Hanya unggah transaksi yang berstatus pending upload offline
         const pendingTrx = getStoredIdSet(STORAGE_KEYS.PENDING_UPLOAD_TRX);
@@ -757,16 +882,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
         if (offlinePending.length > 0) {
           for (let i = 0; i < offlinePending.length; i += 50) {
-            await supabase
-              .from('financial_transactions')
-              .upsert(offlinePending.slice(i, i + 50).map(mapTransactionToDb));
+            await syncTrxBatchToCloud(offlinePending.slice(i, i + 50), 'upsert');
           }
           offlinePending.forEach((t) =>
             removeStoredId(STORAGE_KEYS.PENDING_UPLOAD_TRX, t.id)
           );
         }
 
-        effectiveTransactions = [...mappedCloud, ...offlinePending];
+        const cloudIdSet = new Set(mappedCloud.map((t) => t.id));
+        const uniqueOfflinePending = offlinePending.filter((t) => !cloudIdSet.has(t.id));
+        effectiveTransactions = [...mappedCloud, ...uniqueOfflinePending];
+        transactionsRef.current = effectiveTransactions;
         setTransactions(effectiveTransactions);
         try {
           localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(effectiveTransactions));
@@ -922,11 +1048,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
           if (payload.new && (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE')) {
             setSchoolProfile((prev) => {
               let fallbackTarget = prev.targetInfaqPembangunan || 500000;
+              let hasPendingTarget = false;
               try {
                 const storedT = localStorage.getItem(STORAGE_KEYS.TARGET_INFAQ);
                 if (storedT && Number(storedT) > 0) fallbackTarget = Number(storedT);
+                hasPendingTarget = localStorage.getItem(STORAGE_KEYS.PENDING_TARGET_INFAQ) === 'true';
               } catch {}
               const mapped = mapDbToProfile(payload.new, fallbackTarget);
+              if (hasPendingTarget && fallbackTarget > 0) {
+                mapped.targetInfaqPembangunan = fallbackTarget;
+              }
               schoolProfileRef.current = mapped;
               try {
                 localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(mapped));
@@ -1034,31 +1165,62 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
         (payload) => {
           if (!isMounted) return;
           if (payload.eventType === 'INSERT') {
-            const newTrx = mapDbToTransaction(payload.new);
+            const rowId = (payload.new as any)?.id;
+            const localMatch = transactionsRef.current.find((t) => t.id === rowId);
+            const fallbackMeta = localMatch
+              ? {
+                  studentId: localMatch.studentId,
+                  studentName: localMatch.studentName,
+                  classGroup: localMatch.classGroup,
+                  isPembangunan: localMatch.isPembangunan,
+                }
+              : getStoredTrxMetaMap()[rowId];
+            const newTrx = mapDbToTransaction(payload.new, fallbackMeta);
             const deletedTrx = getStoredIdSet(STORAGE_KEYS.DELETED_TRX);
             if (deletedTrx.has(newTrx.id)) {
               safeSupabase(supabase.from('financial_transactions').delete().eq('id', newTrx.id));
               return;
             }
+            saveStoredTrxMeta(newTrx);
             setTransactions((prev) => {
               if (prev.some((t) => t.id === newTrx.id)) return prev;
-              return [newTrx, ...prev];
+              const next = [newTrx, ...prev];
+              transactionsRef.current = next;
+              return next;
             });
             setLastSyncedAt(new Date());
           } else if (payload.eventType === 'UPDATE') {
-            const updated = mapDbToTransaction(payload.new);
+            const rowId = (payload.new as any)?.id;
+            const localMatch = transactionsRef.current.find((t) => t.id === rowId);
+            const fallbackMeta = localMatch
+              ? {
+                  studentId: localMatch.studentId,
+                  studentName: localMatch.studentName,
+                  classGroup: localMatch.classGroup,
+                  isPembangunan: localMatch.isPembangunan,
+                }
+              : getStoredTrxMetaMap()[rowId];
+            const updated = mapDbToTransaction(payload.new, fallbackMeta);
             const deletedTrx = getStoredIdSet(STORAGE_KEYS.DELETED_TRX);
             if (deletedTrx.has(updated.id)) return;
-            setTransactions((prev) =>
-              prev.map((t) => (t.id === updated.id ? updated : t))
-            );
+            saveStoredTrxMeta(updated);
+            setTransactions((prev) => {
+              const next = prev.map((t) => (t.id === updated.id ? updated : t));
+              transactionsRef.current = next;
+              return next;
+            });
             setLastSyncedAt(new Date());
           } else if (payload.eventType === 'DELETE') {
             const deletedId = (payload.old as any)?.id;
             if (deletedId) {
               addStoredId(STORAGE_KEYS.DELETED_TRX, deletedId);
               removeStoredId(STORAGE_KEYS.PENDING_UPLOAD_TRX, deletedId);
-              setTransactions((prev) => prev.filter((t) => t.id !== deletedId));
+              removeStoredTrxMeta(deletedId);
+              setTransactions((prev) => {
+                const next = prev.filter((t) => t.id !== deletedId);
+                transactionsRef.current = next;
+                return next;
+              });
               setLastSyncedAt(new Date());
             }
           }
@@ -1115,6 +1277,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
         STORAGE_KEYS.TARGET_INFAQ,
         String(normalizedProfile.targetInfaqPembangunan)
       );
+      localStorage.setItem(STORAGE_KEYS.PENDING_TARGET_INFAQ, 'true');
     } catch {}
 
     syncWithCloud(async () => {
@@ -1134,6 +1297,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
         } else {
           throw error;
         }
+      } else {
+        try {
+          localStorage.removeItem(STORAGE_KEYS.PENDING_TARGET_INFAQ);
+        } catch {}
       }
     });
   };
@@ -1487,7 +1654,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
   const addTransaction = (
     trxData: Omit<FinancialTransaction, 'id' | 'refNo' | 'createdAt'>
   ): FinancialTransaction => {
-    const count = transactions.length + 1;
+    const baseTrxs = transactionsRef.current;
+    const count = baseTrxs.length + 1;
     const now = new Date();
     const year = now.getFullYear();
     const month = String(now.getMonth() + 1).padStart(2, '0');
@@ -1497,14 +1665,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const newTrx: FinancialTransaction = {
       ...trxData,
-      id: `trx-${Date.now()}`,
+      id: `trx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       refNo,
       createdAt: now.toISOString(),
     };
 
     addStoredId(STORAGE_KEYS.PENDING_UPLOAD_TRX, newTrx.id);
+    saveStoredTrxMeta(newTrx);
 
-    const nextTrxs = [newTrx, ...transactions];
+    const nextTrxs = [newTrx, ...baseTrxs];
+    transactionsRef.current = nextTrxs;
     setTransactions(nextTrxs);
     try {
       localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(nextTrxs));
@@ -1530,10 +1700,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
     // Otomatis sinkronkan transaksi dan perubahan saldo ke Supabase
     syncWithCloud(async () => {
-      const { error: trxErr } = await supabase
-        .from('financial_transactions')
-        .insert(mapTransactionToDb(newTrx));
-      if (trxErr) throw trxErr;
+      await syncTrxBatchToCloud([newTrx], 'insert');
       removeStoredId(STORAGE_KEYS.PENDING_UPLOAD_TRX, newTrx.id);
       if (updatedAccounts.length > 0) {
         const { error: accErr } = await supabase
@@ -1588,7 +1755,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
       return accounts;
     });
 
+    saveStoredTrxMeta(updatedTrx);
     const nextTrxs = currentTrxs.map((t) => (t.id === updatedTrx.id ? updatedTrx : t));
+    transactionsRef.current = nextTrxs;
     setTransactions(nextTrxs);
     try {
       localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(nextTrxs));
@@ -1596,10 +1765,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
     // Auto-sync pembaruan transaksi dan saldo ke Supabase
     syncWithCloud(async () => {
-      const { error: trxErr } = await supabase
-        .from('financial_transactions')
-        .upsert(mapTransactionToDb(updatedTrx));
-      if (trxErr) throw trxErr;
+      await syncTrxBatchToCloud([updatedTrx], 'upsert');
       if (updatedAccounts.length > 0) {
         const { error: accErr } = await supabase
           .from('cash_accounts')
@@ -1612,6 +1778,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
   const deleteTransaction = (id: string) => {
     addStoredId(STORAGE_KEYS.DELETED_TRX, id);
     removeStoredId(STORAGE_KEYS.PENDING_UPLOAD_TRX, id);
+    removeStoredTrxMeta(id);
 
     const currentTrxs = transactionsRef.current;
     const trx = currentTrxs.find((t) => t.id === id);
@@ -1636,6 +1803,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
     });
 
     const nextTrxs = currentTrxs.filter((t) => t.id !== id);
+    transactionsRef.current = nextTrxs;
     setTransactions(nextTrxs);
     try {
       localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(nextTrxs));
@@ -1848,10 +2016,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // 4. Upload Transaksi Keuangan Bawaan (BKU)
       if (transactions.length > 0) {
-        const { error: trxErr } = await supabase
-          .from('financial_transactions')
-          .upsert(transactions.map(mapTransactionToDb));
-        if (trxErr) throw new Error(`Transaksi BKU: ${trxErr.message}`);
+        try {
+          for (let i = 0; i < transactions.length; i += 50) {
+            await syncTrxBatchToCloud(transactions.slice(i, i + 50), 'upsert');
+          }
+        } catch (trxErr: any) {
+          throw new Error(`Transaksi BKU: ${trxErr?.message || String(trxErr)}`);
+        }
       }
 
       return {
@@ -1889,6 +2060,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
       localStorage.removeItem(STORAGE_KEYS.DELETED_SYAHRIAH);
       localStorage.removeItem(STORAGE_KEYS.PENDING_UPLOAD_TRX);
       localStorage.removeItem(STORAGE_KEYS.PENDING_UPLOAD_SYAHRIAH);
+      localStorage.removeItem(STORAGE_KEYS.TRX_META);
 
       // 3. Bersihkan cloud database Supabase jika terhubung
       await safeSupabase(

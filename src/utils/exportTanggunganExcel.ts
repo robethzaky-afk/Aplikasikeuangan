@@ -8,6 +8,7 @@ import {
   SyahriahPaymentRecord,
 } from '../types';
 import { formatDateIndo, formatRupiah } from './formatters';
+import { buildStudentInfaqPaidMap } from './pembangunanHelpers';
 
 export interface TanggunganExportOptions {
   cutoffMonth: AcademicMonth;
@@ -92,19 +93,6 @@ export function getAcademicMonthYearLabel(
 }
 
 /**
- * Mengecek apakah sebuah transaksi termasuk kategori pemasukan infak pembangunan siswa
- */
-function isPembangunanIncomeForStudent(t: FinancialTransaction): boolean {
-  if (t.type !== 'INCOME' || !t.studentId) return false;
-  if (t.isPembangunan === true) return true;
-  if (t.category === 'INFAQ_PEMBANGUNAN') return true;
-  if (t.category.startsWith('INFAQ_PEMBANGUNAN_')) return true;
-  if (t.category === 'WAKAF_PEMBANGUNAN') return true;
-  if (t.category === 'PEMBANGUNAN_INCOME_LAIN') return true;
-  return false;
-}
-
-/**
  * Menghitung rekapitulasi tanggungan seluruh siswa berdasarkan filter dan batas bulan/tanggal
  */
 export function computeStudentTanggungan(
@@ -117,7 +105,7 @@ export function computeStudentTanggungan(
   const cutoffIdx = ACADEMIC_MONTHS.indexOf(options.cutoffMonth);
   const effectiveIdx = cutoffIdx >= 0 ? cutoffIdx : ACADEMIC_MONTHS.length - 1;
   const requiredMonths = ACADEMIC_MONTHS.slice(0, effectiveIdx + 1);
-  const targetInfakPerStudent = schoolProfile.targetInfaqPembangunan || 500000;
+  const targetInfakPerStudent = Number(schoolProfile.targetInfaqPembangunan) || 500000;
   const standardRate = schoolProfile.standardSyahriah || 20000;
   const normalizedCutoffDate = (options.cutoffDate || '').slice(0, 10);
 
@@ -134,17 +122,14 @@ export function computeStudentTanggungan(
   });
 
   // Kumpulkan total pembayaran Infak Pembangunan per siswa (memperhatikan filter cutoffDate jika aktif)
+  const paidInfakStats = buildStudentInfaqPaidMap(
+    transactions,
+    students,
+    options.useDateCutoff && normalizedCutoffDate ? normalizedCutoffDate : undefined
+  );
   const paidInfakByStudent = new Map<string, number>();
-  transactions.forEach((t) => {
-    if (!isPembangunanIncomeForStudent(t) || !t.studentId) return;
-    if (options.useDateCutoff && normalizedCutoffDate) {
-      const tDate = (t.date || '').slice(0, 10);
-      if (tDate && tDate > normalizedCutoffDate) return;
-    }
-    paidInfakByStudent.set(
-      t.studentId,
-      (paidInfakByStudent.get(t.studentId) || 0) + (t.amount || 0)
-    );
+  paidInfakStats.forEach((stats, sid) => {
+    paidInfakByStudent.set(sid, stats.total);
   });
 
   // Filter & urutkan siswa

@@ -21,6 +21,8 @@ import { useFinance } from '../context/FinanceContext';
 import {
   OTHER_INCOME_CATEGORIES,
   EXPENSE_CATEGORIES,
+  PEMBANGUNAN_INCOME_CATEGORIES,
+  PEMBANGUNAN_EXPENSE_CATEGORIES,
 } from '../data/initialData';
 import {
   formatRupiah,
@@ -35,7 +37,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   transaction,
   onClose,
 }) => {
-  const { cashAccounts, schoolProfile, updateTransaction } = useFinance();
+  const { cashAccounts, schoolProfile, students, updateTransaction } = useFinance();
 
   const [type, setType] = useState<TransactionType>(transaction.type);
   const [date, setDate] = useState<string>(transaction.date);
@@ -43,6 +45,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [categoryLabel, setCategoryLabel] = useState<string>(
     transaction.categoryLabel || ''
   );
+  const [studentId, setStudentId] = useState<string>(transaction.studentId || '');
   const [amountFormatted, setAmountFormatted] = useState<string>(() => {
     return new Intl.NumberFormat('id-ID').format(transaction.amount || 0);
   });
@@ -62,10 +65,19 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Category list based on active type
+  // Category list based on active type (including Pembangunan categories)
   const availableCategories = useMemo(() => {
-    return type === 'INCOME' ? OTHER_INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    if (type === 'INCOME') {
+      return [...OTHER_INCOME_CATEGORIES, ...PEMBANGUNAN_INCOME_CATEGORIES];
+    }
+    return [...EXPENSE_CATEGORIES, ...PEMBANGUNAN_EXPENSE_CATEGORIES];
   }, [type]);
+
+  const isInfaqSiswaCategory =
+    type === 'INCOME' &&
+    (category === 'INFAQ_PEMBANGUNAN_SISWA' ||
+      category === 'INFAQ_PEMBANGUNAN' ||
+      Boolean(studentId));
 
   const handleTypeChange = (newType: TransactionType) => {
     if (newType === type) return;
@@ -119,6 +131,19 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
 
     setIsSaving(true);
     try {
+      const linkedStudent =
+        type === 'INCOME' && studentId
+          ? students.find((s) => s.id === studentId)
+          : undefined;
+      const isPemb =
+        transaction.isPembangunan === true ||
+        category === 'INFAQ_PEMBANGUNAN' ||
+        category.startsWith('INFAQ_PEMBANGUNAN_') ||
+        category === 'WAKAF_PEMBANGUNAN' ||
+        category === 'MUTASI_SUBSIDI_MADRASAH' ||
+        category.startsWith('BANGUNAN_') ||
+        category === 'PEMBANGUNAN_INCOME_LAIN';
+
       const updated: FinancialTransaction = {
         ...transaction,
         type,
@@ -127,10 +152,19 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         categoryLabel: categoryLabel || category,
         amount: numericAmount,
         accountId,
-        payerOrPayee: payerOrPayee.trim(),
+        payerOrPayee: linkedStudent?.name || payerOrPayee.trim(),
         description: description.trim(),
         proofDocumentNo: proofDocumentNo.trim() || undefined,
         recordedBy: schoolProfile.treasurerName || transaction.recordedBy,
+        isPembangunan: isPemb,
+        studentId: type === 'INCOME' ? (linkedStudent?.id || (studentId || undefined)) : undefined,
+        studentName: type === 'INCOME' ? (linkedStudent?.name || transaction.studentName) : undefined,
+        classGroup:
+          type === 'INCOME'
+            ? linkedStudent
+              ? linkedStudent.classGroup || String(linkedStudent.grade)
+              : transaction.classGroup
+            : undefined,
       };
 
       updateTransaction(updated);
@@ -299,6 +333,33 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
               </select>
             </div>
           </div>
+
+          {isInfaqSiswaCategory && (
+            <div className="p-3 rounded-lg bg-teal-50/70 border border-teal-200">
+              <label className="block text-xs font-semibold text-teal-900 mb-1">
+                Siswa Terkait (Sinkron ke Target &amp; Sisa Infak)
+              </label>
+              <select
+                value={studentId}
+                onChange={(e) => {
+                  const sid = e.target.value;
+                  setStudentId(sid);
+                  const st = students.find((s) => s.id === sid);
+                  if (st) {
+                    setPayerOrPayee(st.name);
+                  }
+                }}
+                className="w-full px-3 py-2 border border-teal-300 rounded-lg text-xs sm:text-sm bg-white focus:ring-2 focus:ring-teal-500"
+              >
+                <option value="">-- Umum / Donatur (Tanpa Siswa) --</option>
+                {students.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} - Kelas {s.classGroup || s.grade} (NIS: {s.nis || '-'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Pos Kas / Rekening */}
           <div>

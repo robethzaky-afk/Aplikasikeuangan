@@ -54,6 +54,10 @@ import {
   PEMBANGUNAN_EXPENSE_CATEGORIES,
 } from '../data/initialData';
 import { PembangunanReceiptModal } from './PembangunanReceiptModal';
+import {
+  isPembangunanTransaction,
+  buildStudentInfaqPaidMap,
+} from '../utils/pembangunanHelpers';
 
 interface PembangunanManagerProps {
   initialOpenModal?: 'INCOME' | 'EXPENSE' | 'MUTATION' | null;
@@ -127,20 +131,9 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
   const [prefilledStudent, setPrefilledStudent] = useState<Student | null>(null);
 
   // Target Infaq per Siswa (from school profile or default 500.000)
-  const targetPerStudent = schoolProfile.targetInfaqPembangunan || 500000;
+  const targetPerStudent = Number(schoolProfile.targetInfaqPembangunan) || 500000;
 
   // 1. Identify all Pembangunan Transactions
-  const isPembangunanTransaction = (t: FinancialTransaction): boolean => {
-    if (t.isPembangunan === true) return true;
-    if (t.category === 'INFAQ_PEMBANGUNAN') return true;
-    if (t.category.startsWith('INFAQ_PEMBANGUNAN_')) return true;
-    if (t.category === 'WAKAF_PEMBANGUNAN') return true;
-    if (t.category === 'MUTASI_SUBSIDI_MADRASAH') return true;
-    if (t.category.startsWith('BANGUNAN_')) return true;
-    if (t.category === 'PEMBANGUNAN_INCOME_LAIN') return true;
-    return false;
-  };
-
   const pembangunanTransactions = useMemo(() => {
     return transactions
       .filter(isPembangunanTransaction)
@@ -263,19 +256,7 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
 
   // 5. Student Infaq Tracking Aggregation
   const studentInfaqList = useMemo(() => {
-    // Calculate total paid per student from pembangunan transactions
-    const paidMap = new Map<string, { total: number; count: number; lastDate: string }>();
-
-    pembangunanTransactions.forEach((t) => {
-      if (t.type === 'INCOME' && t.studentId) {
-        const current = paidMap.get(t.studentId) || { total: 0, count: 0, lastDate: t.date };
-        paidMap.set(t.studentId, {
-          total: current.total + t.amount,
-          count: current.count + 1,
-          lastDate: t.date > current.lastDate ? t.date : current.lastDate,
-        });
-      }
-    });
+    const paidMap = buildStudentInfaqPaidMap(pembangunanTransactions, students);
 
     return students.map((std) => {
       const stats = paidMap.get(std.id) || { total: 0, count: 0, lastDate: '-' };
@@ -325,7 +306,8 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
     const lunasCount = studentInfaqList.filter((s) => s.isLunas).length;
     const belumLunasCount = totalStudents - lunasCount;
     const totalTerkumpul = studentInfaqList.reduce((acc, s) => acc + s.paid, 0);
-    const totalPotensi = totalStudents * targetPerStudent;
+    const totalPotensi = studentInfaqList.reduce((acc, s) => acc + s.target, 0);
+    const totalSisaTagihan = studentInfaqList.reduce((acc, s) => acc + s.remaining, 0);
 
     return {
       totalStudents,
@@ -333,8 +315,16 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
       belumLunasCount,
       totalTerkumpul,
       totalPotensi,
+      totalSisaTagihan,
     };
-  }, [studentInfaqList, targetPerStudent]);
+  }, [studentInfaqList]);
+
+  const filteredStudentTotals = useMemo(() => {
+    const target = filteredStudents.reduce((acc, s) => acc + s.target, 0);
+    const paid = filteredStudents.reduce((acc, s) => acc + s.paid, 0);
+    const remaining = filteredStudents.reduce((acc, s) => acc + s.remaining, 0);
+    return { target, paid, remaining };
+  }, [filteredStudents]);
 
   // Action: Open quick pay for a specific student
   const handleQuickPayStudent = (student: Student) => {
@@ -856,8 +846,11 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
 
             <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-col justify-between">
               <div>
-                <span className="text-xs text-teal-700 font-semibold block uppercase">Total Infak Terkumpul Siswa</span>
+                <span className="text-xs text-teal-700 font-semibold block uppercase">Terbayar &amp; Sisa Tagihan</span>
                 <span className="text-xl font-bold text-teal-900 font-mono">{formatRupiah(studentSummary.totalTerkumpul)}</span>
+                <div className="text-[11px] text-rose-700 font-mono font-semibold mt-0.5">
+                  Sisa: {formatRupiah(studentSummary.totalSisaTagihan)}
+                </div>
               </div>
               <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-100">
                 <span className="text-xs text-gray-500">
@@ -1023,6 +1016,27 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
                     ))
                   )}
                 </tbody>
+                {filteredStudents.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-50 border-t-2 border-gray-200 font-bold text-xs sm:text-sm">
+                      <td colSpan={2} className="py-3 px-4 text-gray-800">
+                        TOTAL ({filteredStudents.length} Siswa Ditampilkan)
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-gray-800 whitespace-nowrap">
+                        {formatRupiah(filteredStudentTotals.target)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-emerald-800 whitespace-nowrap">
+                        {formatRupiah(filteredStudentTotals.paid)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-rose-700 whitespace-nowrap">
+                        {formatRupiah(filteredStudentTotals.remaining)}
+                      </td>
+                      <td colSpan={3} className="py-3 px-4 text-[11px] font-medium text-gray-500">
+                        Target − Terbayar = Sisa Tagihan (selaras otomatis)
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
@@ -1354,7 +1368,7 @@ const PembangunanIncomeModal: React.FC<IncomeModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { addTransaction, cashAccounts, students, schoolProfile } = useFinance();
+  const { addTransaction, cashAccounts, students, schoolProfile, transactions } = useFinance();
 
   const [sourceType, setSourceType] = useState<'SISWA' | 'DONATUR'>(
     prefilledStudent ? 'SISWA' : 'SISWA'
@@ -1365,7 +1379,7 @@ const PembangunanIncomeModal: React.FC<IncomeModalProps> = ({
   const [donaturName, setDonaturName] = useState<string>('');
   const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [category, setCategory] = useState<string>('INFAQ_PEMBANGUNAN_SISWA');
-  const [amount, setAmount] = useState<number | ''>(50000);
+  const [amountInput, setAmountInput] = useState<string>('50000');
   const [accountId, setAccountId] = useState<string>(() => {
     // Prefer BSI or Kas Tunai
     const bsi = cashAccounts.find((a) => a.id === 'bank-bsi');
@@ -1375,10 +1389,21 @@ const PembangunanIncomeModal: React.FC<IncomeModalProps> = ({
   const [proofDocNo, setProofDocNo] = useState<string>('');
 
   const selectedStudent = students.find((s) => s.id === selectedStudentId);
+  const targetPerStudent = Number(schoolProfile.targetInfaqPembangunan) || 500000;
+
+  const selectedStudentStats = useMemo(() => {
+    if (!selectedStudent) return { paid: 0, remaining: targetPerStudent };
+    const paidMap = buildStudentInfaqPaidMap(transactions, students);
+    const paid = paidMap.get(selectedStudent.id)?.total || 0;
+    const remaining = Math.max(0, targetPerStudent - paid);
+    return { paid, remaining };
+  }, [selectedStudent, transactions, students, targetPerStudent]);
+
+  const numericAmount = Number(String(amountInput).replace(/\D/g, '')) || 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const finalAmount = Number(amount);
+    const finalAmount = numericAmount;
     if (!finalAmount || finalAmount <= 0) {
       alert('Nominal infak harus lebih dari 0.');
       return;
@@ -1504,6 +1529,30 @@ const PembangunanIncomeModal: React.FC<IncomeModalProps> = ({
                   </option>
                 ))}
               </select>
+              {selectedStudent && (
+                <div className="mt-2 p-2.5 rounded-xl bg-teal-50/80 border border-teal-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="text-gray-600">
+                      Target: <strong className="font-mono text-gray-900">{formatRupiah(targetPerStudent)}</strong>
+                    </span>
+                    <span className="text-emerald-700">
+                      Terbayar: <strong className="font-mono">{formatRupiah(selectedStudentStats.paid)}</strong>
+                    </span>
+                    <span className="text-rose-700">
+                      Sisa: <strong className="font-mono">{formatRupiah(selectedStudentStats.remaining)}</strong>
+                    </span>
+                  </div>
+                  {selectedStudentStats.remaining > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmountInput(String(selectedStudentStats.remaining))}
+                      className="px-2 py-0.5 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold cursor-pointer transition-colors"
+                    >
+                      Lunasi Sisa
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div>
@@ -1577,18 +1626,27 @@ const PembangunanIncomeModal: React.FC<IncomeModalProps> = ({
             <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
               Nominal Setoran Infak (Rp)
             </label>
-            <input
-              type="number"
-              min="1000"
-              step="1000"
-              required
-              value={amount}
-              onChange={(e) => setAmount(e.target.value === '' ? '' : Number(e.target.value))}
-              className="w-full text-sm sm:text-base font-bold font-mono border border-gray-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-            />
-            {Number(amount) > 0 && (
+            <div className="relative">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-bold text-sm">
+                Rp
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                value={
+                  amountInput
+                    ? Number(String(amountInput).replace(/\D/g, '') || 0).toLocaleString('id-ID')
+                    : ''
+                }
+                onChange={(e) => setAmountInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="Contoh: 50.000"
+                className="w-full text-sm sm:text-base font-bold font-mono border border-gray-300 rounded-xl pl-10 pr-3 py-2.5 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+            {numericAmount > 0 && (
               <p className="text-[11px] text-emerald-800 italic mt-1 font-serif">
-                "{terbilang(Number(amount))} Rupiah"
+                "{terbilang(numericAmount)} Rupiah"
               </p>
             )}
           </div>

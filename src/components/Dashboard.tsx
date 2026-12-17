@@ -31,6 +31,10 @@ import { useFinance } from '../context/FinanceContext';
 import { formatRupiah, formatDateIndo } from '../utils/formatters';
 import { NavTab } from './Navbar';
 import { ACADEMIC_MONTHS, AcademicMonth } from '../types';
+import {
+  isPembangunanTransaction,
+  buildStudentInfaqPaidMap,
+} from '../utils/pembangunanHelpers';
 
 interface DashboardProps {
   onNavigate: (tab: NavTab, subTab?: 'supabase' | 'accounts' | 'profile') => void;
@@ -105,16 +109,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // Comprehensive Pembangunan metrics for dashboard monitoring
   const pembangunanTrx = useMemo(() => {
-    return transactions.filter(
-      (t) =>
-        t.isPembangunan ||
-        t.category === 'INFAQ_PEMBANGUNAN' ||
-        t.category.startsWith('INFAQ_PEMBANGUNAN_') ||
-        t.category === 'MUTASI_SUBSIDI_MADRASAH' ||
-        t.category.startsWith('BANGUNAN_') ||
-        t.category === 'WAKAF_PEMBANGUNAN' ||
-        t.category === 'PEMBANGUNAN_INCOME_LAIN'
-    );
+    return transactions.filter(isPembangunanTransaction);
   }, [transactions]);
 
   const pembangunanIncome = useMemo(() => {
@@ -158,23 +153,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const pembangunanBalance = pembangunanIncome - pembangunanExpense;
 
   // Student infaq aggregation
-  const targetPerStudent = schoolProfile.targetInfaqPembangunan || 500000;
+  const targetPerStudent = Number(schoolProfile.targetInfaqPembangunan) || 500000;
   const studentInfaqMap = useMemo(() => {
-    const map = new Map<string, number>();
-    pembangunanTrx.forEach((t) => {
-      if (t.type === 'INCOME' && t.studentId) {
-        map.set(t.studentId, (map.get(t.studentId) || 0) + t.amount);
-      }
-    });
-    return map;
-  }, [pembangunanTrx]);
+    return buildStudentInfaqPaidMap(pembangunanTrx, students);
+  }, [pembangunanTrx, students]);
 
   const lunasStudentCount = students.filter(
-    (s) => (studentInfaqMap.get(s.id) || 0) >= targetPerStudent
+    (s) => (studentInfaqMap.get(s.id)?.total || 0) >= targetPerStudent
   ).length;
   const mengangsurStudentCount = students.length - lunasStudentCount;
   const totalInfaqSiswaTerkumpul = students.reduce(
-    (sum, s) => sum + (studentInfaqMap.get(s.id) || 0),
+    (sum, s) => sum + (studentInfaqMap.get(s.id)?.total || 0),
+    0
+  );
+  const totalSisaInfaqSiswa = students.reduce(
+    (sum, s) => sum + Math.max(0, targetPerStudent - (studentInfaqMap.get(s.id)?.total || 0)),
     0
   );
   const totalTargetSiswa = students.length * targetPerStudent;
@@ -619,6 +612,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     <span className="text-[10px] font-mono font-bold text-amber-300">
                       {progressSiswaPercent}%
                     </span>
+                  </div>
+                  <div className="mt-1 text-[10px] text-rose-200/90 font-mono">
+                    Sisa Tagihan: <strong className="text-white">{formatRupiah(totalSisaInfaqSiswa)}</strong>
                   </div>
                 </div>
               </div>

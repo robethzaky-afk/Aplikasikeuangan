@@ -34,7 +34,9 @@ import {
   Trash2,
   AlertCircle,
   Sparkles,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { ExportTanggunganModal } from './ExportTanggunganModal';
 import { useFinance } from '../context/FinanceContext';
 import {
   FinancialTransaction,
@@ -86,12 +88,20 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
 
   // Quick Edit Target Infaq Pembangunan Modal
   const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
-  const [targetInput, setTargetInput] = useState<number | string>(schoolProfile.targetInfaqPembangunan || 500000);
+  const [targetInput, setTargetInput] = useState<string>(
+    String(schoolProfile.targetInfaqPembangunan || 500000)
+  );
+  const [targetError, setTargetError] = useState<string | null>(null);
+  const [targetSuccessBanner, setTargetSuccessBanner] = useState<string | null>(null);
+  const [isExportTanggunganOpen, setIsExportTanggunganOpen] = useState(false);
 
-  // Sync targetInput with schoolProfile
-  React.useEffect(() => {
-    setTargetInput(schoolProfile.targetInfaqPembangunan || 500000);
-  }, [schoolProfile.targetInfaqPembangunan]);
+  const openTargetModal = () => {
+    requireAdmin(() => {
+      setTargetInput(String(schoolProfile.targetInfaqPembangunan || 500000));
+      setTargetError(null);
+      setIsTargetModalOpen(true);
+    }, 'Ubah Nominal Target Infak Pembangunan per Siswa');
+  };
 
   React.useEffect(() => {
     if (initialOpenModal === 'INCOME') setShowIncomeModal(true);
@@ -407,6 +417,16 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
 
             <button
               type="button"
+              onClick={openTargetModal}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-teal-500/20 hover:bg-teal-500/30 text-teal-100 text-xs sm:text-sm font-semibold rounded-xl border border-teal-300/30 transition-all cursor-pointer"
+              title="Ubah patokan target infak pembangunan per siswa"
+            >
+              <Edit3 className="w-4 h-4 text-teal-200" />
+              <span>Target: {formatRupiah(targetPerStudent)}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold rounded-xl border border-white/20 transition-all cursor-pointer"
             >
@@ -416,6 +436,22 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
           </div>
         </div>
       </div>
+
+      {targetSuccessBanner && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 px-4 py-3 rounded-xl shadow-xs flex items-center justify-between gap-3 text-xs sm:text-sm animate-in fade-in">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span className="font-semibold">{targetSuccessBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTargetSuccessBanner(null)}
+            className="text-emerald-700 hover:text-emerald-900 px-2 py-0.5 rounded-lg hover:bg-emerald-100 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* 2. Key Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -829,10 +865,7 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setTargetInput(targetPerStudent);
-                    setIsTargetModalOpen(true);
-                  }}
+                  onClick={openTargetModal}
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 bg-teal-50 hover:bg-teal-100 px-2 py-0.5 rounded-md border border-teal-200 transition-colors cursor-pointer"
                   title="Klik untuk mengubah nilai target infak per siswa"
                 >
@@ -882,6 +915,17 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
                   <option value="LUNAS">Hanya yang Sudah Lunas</option>
                   <option value="BELUM_LUNAS">Hanya yang Belum Lunas</option>
                 </select>
+
+                <button
+                  id="btn-open-export-tanggungan-pembangunan"
+                  type="button"
+                  onClick={() => setIsExportTanggunganOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                  title="Unduh rekap seluruh tanggungan keuangan siswa ke Excel dengan batas tanggal/bulan"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Unduh Tanggungan (Excel)</span>
+                </button>
               </div>
             </div>
 
@@ -1178,14 +1222,23 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const numericVal = Number(targetInput);
-                if (isNaN(numericVal) || numericVal <= 0) return;
+                const cleanDigits = String(targetInput).replace(/\D/g, '');
+                const numericVal = Number(cleanDigits);
+                if (!cleanDigits || isNaN(numericVal) || numericVal <= 0) {
+                  setTargetError('Masukkan nominal target infak yang valid (lebih dari Rp 0).');
+                  return;
+                }
+                setTargetError(null);
                 requireAdmin(() => {
                   updateSchoolProfile({
                     ...schoolProfile,
                     targetInfaqPembangunan: numericVal,
                   });
                   setIsTargetModalOpen(false);
+                  setTargetSuccessBanner(
+                    `Target Infak Pembangunan per siswa berhasil diubah menjadi ${formatRupiah(numericVal)}.`
+                  );
+                  setTimeout(() => setTargetSuccessBanner(null), 6000);
                 }, `Ubah Target Infak Menjadi ${formatRupiah(numericVal)}`);
               }}
               className="p-5 space-y-4"
@@ -1199,19 +1252,32 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
                     Rp
                   </span>
                   <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    required
-                    value={targetInput}
-                    onChange={(e) => setTargetInput(e.target.value === '' ? '' : Number(e.target.value))}
+                    type="text"
+                    inputMode="numeric"
+                    value={
+                      targetInput
+                        ? Number(String(targetInput).replace(/\D/g, '') || 0).toLocaleString('id-ID')
+                        : ''
+                    }
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '');
+                      setTargetInput(digits);
+                      if (targetError) setTargetError(null);
+                    }}
                     className="w-full pl-10 pr-4 py-2.5 bg-gray-50 focus:bg-white border border-gray-300 rounded-xl font-mono text-base font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                    placeholder="Contoh: 500000"
+                    placeholder="Contoh: 500.000"
+                    autoFocus
                   />
                 </div>
-                <span className="text-xs text-teal-700 font-semibold block mt-1">
-                  Terbaca: {formatRupiah(Number(targetInput) || 0)} per siswa
-                </span>
+                {targetError ? (
+                  <span className="text-xs text-rose-600 font-semibold block mt-1">
+                    {targetError}
+                  </span>
+                ) : (
+                  <span className="text-xs text-teal-700 font-semibold block mt-1">
+                    Terbaca: {formatRupiah(Number(String(targetInput).replace(/\D/g, '') || 0))} per siswa
+                  </span>
+                )}
               </div>
 
               {/* Quick Presets */}
@@ -1224,9 +1290,12 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
                     <button
                       key={preset}
                       type="button"
-                      onClick={() => setTargetInput(preset)}
+                      onClick={() => {
+                        setTargetInput(String(preset));
+                        setTargetError(null);
+                      }}
                       className={`px-2 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
-                        Number(targetInput) === preset
+                        Number(String(targetInput).replace(/\D/g, '')) === preset
                           ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
                           : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-teal-50 hover:border-teal-300'
                       }`}
@@ -1239,7 +1308,7 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
 
               <div className="p-3 bg-teal-50/70 border border-teal-100 rounded-xl text-xs text-teal-900 leading-relaxed">
                 <p className="font-semibold text-teal-950 mb-0.5">ℹ️ Catatan Sistem:</p>
-                Nilai target ini akan menjadi acuan perhitungan status pelunasan santri di seluruh tabel monitoring, laporan infak, serta widget Infak Pembangunan di Dashboard utama.
+                Nilai target ini akan menjadi acuan perhitungan status pelunasan santri di seluruh tabel monitoring, laporan infak, file unduhan Excel, serta widget Infak Pembangunan di Dashboard utama.
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-gray-100">
@@ -1261,6 +1330,12 @@ export const PembangunanManager: React.FC<PembangunanManagerProps> = ({
           </div>
         </div>
       )}
+      {/* MODAL 6: UNDUH EXCEL TANGGUNGAN SISWA */}
+      <ExportTanggunganModal
+        isOpen={isExportTanggunganOpen}
+        onClose={() => setIsExportTanggunganOpen(false)}
+        defaultGradeFilter={studentGradeFilter === 'ALL' ? 'ALL' : Number(studentGradeFilter)}
+      />
     </div>
   );
 };

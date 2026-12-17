@@ -22,6 +22,7 @@ import { useFinance } from '../context/FinanceContext';
 import { Student } from '../types';
 import { formatRupiah } from '../utils/formatters';
 import { StudentImportModal } from './StudentImportModal';
+import { ExportTanggunganModal } from './ExportTanggunganModal';
 
 export const StudentManager: React.FC = () => {
   const {
@@ -41,6 +42,7 @@ export const StudentManager: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isExportTanggunganOpen, setIsExportTanggunganOpen] = useState(false);
   const [isConfirmDeleteAllOpen, setIsConfirmDeleteAllOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [importNotification, setImportNotification] = useState<{
@@ -259,11 +261,23 @@ export const StudentManager: React.FC = () => {
           <button
             type="button"
             onClick={handleExportData}
-            title="Ekspor daftar siswa saat ini ke Excel"
+            title="Ekspor daftar biodata siswa saat ini ke Excel"
             className="px-3 py-2 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-xl font-medium text-xs shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5 text-gray-600" />
-            <span>Ekspor Excel</span>
+            <span>Ekspor Biodata</span>
+          </button>
+
+          {/* Export Unified Dues Button */}
+          <button
+            id="btn-students-export-tanggungan"
+            type="button"
+            onClick={() => setIsExportTanggunganOpen(true)}
+            title="Unduh gabungan seluruh tanggungan keuangan siswa (Syahriah + Infak Pembangunan) ke Excel"
+            className="px-3 py-2 bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-300 rounded-xl font-semibold text-xs shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-teal-700" />
+            <span>Unduh Tanggungan (Excel)</span>
           </button>
 
           {/* Import Modal Button */}
@@ -748,6 +762,12 @@ export const StudentManager: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Modal Unduh Gabungan Seluruh Tanggungan Keuangan Siswa */}
+      <ExportTanggunganModal
+        isOpen={isExportTanggunganOpen}
+        onClose={() => setIsExportTanggunganOpen(false)}
+        defaultGradeFilter={selectedGrade}
+      />
     </div>
   );
 };

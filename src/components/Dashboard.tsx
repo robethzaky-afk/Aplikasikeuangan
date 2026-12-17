@@ -24,7 +24,9 @@ import {
   Lock,
   Scale,
   RefreshCw,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { ExportTanggunganModal } from './ExportTanggunganModal';
 import { useFinance } from '../context/FinanceContext';
 import { formatRupiah, formatDateIndo } from '../utils/formatters';
 import { NavTab } from './Navbar';
@@ -65,6 +67,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const [isReconciling, setIsReconciling] = useState(false);
   const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
+  const [isExportTanggunganOpen, setIsExportTanggunganOpen] = useState(false);
 
   const handleQuickReconcile = async () => {
     setIsReconciling(true);
@@ -258,6 +261,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               <TrendingDown className="w-4 h-4 text-rose-300" />
               <span>+ Kas Keluar</span>
+            </button>
+            <button
+              id="btn-dash-export-tanggungan"
+              type="button"
+              onClick={() => setIsExportTanggunganOpen(true)}
+              className="px-3.5 py-2.5 bg-white hover:bg-emerald-50 text-emerald-950 rounded-xl font-semibold text-sm shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
+              title="Unduh gabungan seluruh tanggungan keuangan siswa (Syahriah + Infak Pembangunan) dalam 1 file Excel"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+              <span>Unduh Semua Tanggungan (Excel)</span>
             </button>
           </div>
         </div>
@@ -1072,6 +1085,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
       </div>
+      {/* Modal Unduh Gabungan Seluruh Tanggungan Keuangan Siswa */}
+      <ExportTanggunganModal
+        isOpen={isExportTanggunganOpen}
+        onClose={() => setIsExportTanggunganOpen(false)}
+      />
     </div>
   );
 };

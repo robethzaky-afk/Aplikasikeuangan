@@ -1268,12 +1268,21 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                     Target Infak Pembangunan per Siswa (Rp)
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    required
-                    value={formData.targetInfaqPembangunan ?? ''}
-                    onChange={(e) => setFormData({ ...formData, targetInfaqPembangunan: e.target.value === '' ? 0 : Number(e.target.value) })}
+                    type="text"
+                    inputMode="numeric"
+                    value={
+                      formData.targetInfaqPembangunan && formData.targetInfaqPembangunan > 0
+                        ? formData.targetInfaqPembangunan.toLocaleString('id-ID')
+                        : ''
+                    }
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '');
+                      setFormData({
+                        ...formData,
+                        targetInfaqPembangunan: digits ? Number(digits) : 0,
+                      });
+                    }}
+                    placeholder="Contoh: 500.000"
                     className="w-full px-3 py-2 bg-white border border-teal-300 rounded-lg text-sm font-mono font-bold text-teal-900 focus:ring-2 focus:ring-teal-500 shadow-2xs"
                   />
                   <p className="text-[11px] text-teal-700 leading-relaxed">

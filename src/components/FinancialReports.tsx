@@ -10,7 +10,9 @@ import {
   GraduationCap,
   CheckCircle2,
   Table,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { ExportTanggunganModal } from './ExportTanggunganModal';
 import { useFinance } from '../context/FinanceContext';
 import {
   formatRupiah,
@@ -36,6 +38,7 @@ export const FinancialReports: React.FC = () => {
   } = useFinance();
 
   const [reportPeriod, setReportPeriod] = useState<string>('SEMESTER_1');
+  const [isExportTanggunganOpen, setIsExportTanggunganOpen] = useState<boolean>(false);
 
   // Class Syahriah Recap
   const classRecap = [1, 2, 3, 4, 5, 6].map((grade) => {
@@ -141,7 +144,17 @@ export const FinancialReports: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            id="btn-open-export-tanggungan-reports"
+            type="button"
+            onClick={() => setIsExportTanggunganOpen(true)}
+            className="px-3.5 py-2 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-emerald-900 rounded-xl font-semibold text-xs sm:text-sm shadow-2xs transition-colors cursor-pointer flex items-center gap-1.5"
+            title="Unduh tanggungan keuangan seluruh siswa (Syahriah & Infak) dalam format Excel dengan batas tanggal/bulan"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <span>Unduh Tanggungan Siswa (Excel)</span>
+          </button>
           <button
             type="button"
             onClick={handleExportCSV}
@@ -425,6 +438,11 @@ export const FinancialReports: React.FC = () => {
           </div>
         </div>
       </div>
+      {/* Modal Unduh Excel Tanggungan Siswa */}
+      <ExportTanggunganModal
+        isOpen={isExportTanggunganOpen}
+        onClose={() => setIsExportTanggunganOpen(false)}
+      />
     </div>
   );
 };

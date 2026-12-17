@@ -167,6 +167,7 @@ const STORAGE_KEYS = {
   DELETED_SYAHRIAH: 'mi_keuangan_deleted_syahriah_ids_v1',
   PENDING_UPLOAD_TRX: 'mi_keuangan_pending_upload_trx_v1',
   PENDING_UPLOAD_SYAHRIAH: 'mi_keuangan_pending_upload_syahriah_v1',
+  TARGET_INFAQ: 'mi_keuangan_target_infaq_v1',
 };
 
 // Helper untuk melacak ID yang telah dihapus atau menunggu upload offline
@@ -236,6 +237,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [schoolProfile, setSchoolProfile] = useState<SchoolProfile>(() => {
+    let savedTarget = 500000;
+    try {
+      const rawTarget = localStorage.getItem(STORAGE_KEYS.TARGET_INFAQ);
+      if (rawTarget && Number(rawTarget) > 0) {
+        savedTarget = Number(rawTarget);
+      }
+    } catch {}
+
     const saved = localStorage.getItem(STORAGE_KEYS.PROFILE);
     if (saved) {
       try {
@@ -250,14 +259,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
           parsed.standardSyahriah = 20000;
         }
         if (!parsed.targetInfaqPembangunan || parsed.targetInfaqPembangunan <= 0) {
-          parsed.targetInfaqPembangunan = 500000;
+          parsed.targetInfaqPembangunan = savedTarget;
         }
         return parsed;
       } catch {
         // fallback
       }
     }
-    return INITIAL_SCHOOL_PROFILE;
+    return {
+      ...INITIAL_SCHOOL_PROFILE,
+      targetInfaqPembangunan: savedTarget,
+    };
   });
 
   const [students, setStudents] = useState<Student[]>(() => {
@@ -601,13 +613,25 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
           .maybeSingle();
 
         if (cloudProfile) {
-          const mapped = mapDbToProfile(cloudProfile);
+          let fallbackTarget = schoolProfileRef.current?.targetInfaqPembangunan || 500000;
+          try {
+            const storedT = localStorage.getItem(STORAGE_KEYS.TARGET_INFAQ);
+            if (storedT && Number(storedT) > 0) fallbackTarget = Number(storedT);
+          } catch {}
+
+          const mapped = mapDbToProfile(cloudProfile, fallbackTarget);
+          schoolProfileRef.current = mapped;
           setSchoolProfile(mapped);
           try {
             localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(mapped));
           } catch {}
         } else {
-          await supabase.from('school_profile').upsert(mapProfileToDb(schoolProfile));
+          const payload = mapProfileToDb(schoolProfileRef.current);
+          const { error: upErr } = await supabase.from('school_profile').upsert(payload);
+          if (upErr && upErr.message?.toLowerCase().includes('target_infaq_pembangunan')) {
+            const { target_infaq_pembangunan, ...restPayload } = payload as any;
+            await supabase.from('school_profile').upsert(restPayload);
+          }
         }
       } catch (profErr) {
         console.warn('Profile sync note:', profErr);
@@ -896,7 +920,19 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
         (payload) => {
           if (!isMounted) return;
           if (payload.new && (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE')) {
-            setSchoolProfile(mapDbToProfile(payload.new));
+            setSchoolProfile((prev) => {
+              let fallbackTarget = prev.targetInfaqPembangunan || 500000;
+              try {
+                const storedT = localStorage.getItem(STORAGE_KEYS.TARGET_INFAQ);
+                if (storedT && Number(storedT) > 0) fallbackTarget = Number(storedT);
+              } catch {}
+              const mapped = mapDbToProfile(payload.new, fallbackTarget);
+              schoolProfileRef.current = mapped;
+              try {
+                localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(mapped));
+              } catch {}
+              return mapped;
+            });
             setLastSyncedAt(new Date());
           }
         }
@@ -1063,13 +1099,26 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Actions dengan Sinkronisasi Otomatis ke Supabase Cloud
   const updateSchoolProfile = (profile: SchoolProfile) => {
-    setSchoolProfile(profile);
+    const normalizedProfile: SchoolProfile = {
+      ...profile,
+      targetInfaqPembangunan:
+        profile.targetInfaqPembangunan && Number(profile.targetInfaqPembangunan) > 0
+          ? Number(profile.targetInfaqPembangunan)
+          : 500000,
+    };
+
+    schoolProfileRef.current = normalizedProfile;
+    setSchoolProfile(normalizedProfile);
     try {
-      localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(profile));
+      localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(normalizedProfile));
+      localStorage.setItem(
+        STORAGE_KEYS.TARGET_INFAQ,
+        String(normalizedProfile.targetInfaqPembangunan)
+      );
     } catch {}
 
     syncWithCloud(async () => {
-      const payload = mapProfileToDb(profile);
+      const payload = mapProfileToDb(normalizedProfile);
       const { error } = await supabase
         .from('school_profile')
         .upsert(payload);
@@ -1775,10 +1824,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({
       await supabase.from('cash_accounts').delete().eq('id', 'bank-bri');
 
       // 2. Upload School Profile
+      const profPayload = mapProfileToDb(schoolProfile);
       const { error: profErr } = await supabase
         .from('school_profile')
-        .upsert(mapProfileToDb(schoolProfile));
-      if (profErr) throw new Error(`Profil Madrasah: ${profErr.message}`);
+        .upsert(profPayload);
+      if (profErr) {
+        if (profErr.message && profErr.message.toLowerCase().includes('target_infaq_pembangunan')) {
+          const { target_infaq_pembangunan, ...restProf } = profPayload as any;
+          const { error: retryProfErr } = await supabase
+            .from('school_profile')
+            .upsert(restProf);
+          if (retryProfErr) throw new Error(`Profil Madrasah: ${retryProfErr.message}`);
+        } else {
+          throw new Error(`Profil Madrasah: ${profErr.message}`);
+        }
+      }
 
       // 3. Upload Akun Kas & Rekening Bank (Beserta Nama Bank Lengkap & Saldo Riil)
       const { error: accErr } = await supabase

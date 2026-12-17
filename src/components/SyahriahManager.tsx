@@ -19,7 +19,9 @@ import {
   ShieldCheck,
   Edit3,
   Trash2,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { ExportTanggunganModal } from './ExportTanggunganModal';
 import { useFinance } from '../context/FinanceContext';
 import {
   AcademicMonth,
@@ -77,6 +79,9 @@ export const SyahriahManager: React.FC<SyahriahManagerProps> = ({
   // Delete Confirmation state for safe in-app deletion without window.confirm
   const [recordToDelete, setRecordToDelete] = useState<SyahriahPaymentRecord | null>(null);
   const [isDeletingRecord, setIsDeletingRecord] = useState<boolean>(false);
+
+  // Export Excel Tanggungan Modal state
+  const [isExportTanggunganOpen, setIsExportTanggunganOpen] = useState<boolean>(false);
 
   // Selected student object
   const selectedStudent = useMemo(
@@ -242,7 +247,18 @@ export const SyahriahManager: React.FC<SyahriahManagerProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            id="btn-open-export-tanggungan-syahriah"
+            type="button"
+            onClick={() => setIsExportTanggunganOpen(true)}
+            className="px-3.5 py-2.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-xl font-semibold text-xs sm:text-sm shadow-2xs transition-colors cursor-pointer flex items-center gap-2"
+            title="Unduh seluruh tanggungan keuangan siswa (Syahriah & Infak) ke format Excel dengan batas tanggal/bulan"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <span>Unduh Tanggungan (Excel)</span>
+          </button>
+
           <button
             id="btn-open-syahriah-modal"
             type="button"
@@ -526,7 +542,15 @@ export const SyahriahManager: React.FC<SyahriahManagerProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsExportTanggunganOpen(true)}
+                className="px-3 py-1.5 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Unduh Excel s.d. Bulan Tertentu</span>
+              </button>
               <label className="text-xs font-semibold text-gray-700">Fokus Bulan:</label>
               <select
                 value={reminderMonth}
@@ -1031,6 +1055,12 @@ export const SyahriahManager: React.FC<SyahriahManagerProps> = ({
           </div>
         </div>
       )}
+      {/* MODAL UNDUH EXCEL TANGGUNGAN SISWA */}
+      <ExportTanggunganModal
+        isOpen={isExportTanggunganOpen}
+        onClose={() => setIsExportTanggunganOpen(false)}
+        defaultGradeFilter={selectedGrade}
+      />
     </div>
   );
 };

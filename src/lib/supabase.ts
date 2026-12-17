@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.school_profile (
     target_infaq_pembangunan numeric DEFAULT 500000,
     updated_at timestamptz DEFAULT now()
 );
+ALTER TABLE public.school_profile ADD COLUMN IF NOT EXISTS target_infaq_pembangunan numeric DEFAULT 500000;
 
 -- 2. TABEL DATA SISWA
 CREATE TABLE IF NOT EXISTS public.students (
@@ -547,7 +548,21 @@ export function mapProfileToDb(p: SchoolProfile) {
   };
 }
 
-export function mapDbToProfile(row: any): SchoolProfile {
+export function mapDbToProfile(row: any, fallbackTargetInfaq?: number): SchoolProfile {
+  const rawCloudTarget =
+    row.target_infaq_pembangunan !== undefined && row.target_infaq_pembangunan !== null
+      ? Number(row.target_infaq_pembangunan)
+      : row.targetInfaqPembangunan !== undefined && row.targetInfaqPembangunan !== null
+      ? Number(row.targetInfaqPembangunan)
+      : NaN;
+
+  const resolvedTarget =
+    !isNaN(rawCloudTarget) && rawCloudTarget > 0
+      ? rawCloudTarget
+      : fallbackTargetInfaq && fallbackTargetInfaq > 0
+      ? fallbackTargetInfaq
+      : 500000;
+
   return {
     name: row.name,
     institution: row.institution,
@@ -565,9 +580,7 @@ export function mapDbToProfile(row: any): SchoolProfile {
     treasurerName: row.treasurer_name || '',
     academicYear: row.academic_year || '2024/2025',
     standardSyahriah: Number(row.standard_syahriah || 20000),
-    targetInfaqPembangunan: row.target_infaq_pembangunan
-      ? Number(row.target_infaq_pembangunan)
-      : (row.targetInfaqPembangunan ? Number(row.targetInfaqPembangunan) : 500000),
+    targetInfaqPembangunan: resolvedTarget,
   };
 }
 
